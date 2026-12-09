@@ -6,7 +6,29 @@
    there is no external API key to manage, rotate, or leak.
    ========================================================= */
 
+import { DurableObject } from "cloudflare:workers";
+
 const MAX_QUERY_LENGTH = 300;
+const RATE_LIMIT = 10;
+const RATE_WINDOW_MS = 60 * 1000;
+
+// One instance per visitor IP, so the count is exact across all
+// Cloudflare locations (the built-in rate-limit binding is per-location).
+export class IpRateLimiter extends DurableObject {
+  async hit() {
+    const now = Date.now();
+    const hits = ((await this.ctx.storage.get("hits")) || []).filter(function (t) { return now - t < RATE_WINDOW_MS; });
+    if (hits.length >= RATE_LIMIT) return false;
+    hits.push(now);
+    await this.ctx.storage.put("hits", hits);
+    await this.ctx.storage.setAlarm(now + RATE_WINDOW_MS);
+    return true;
+  }
+
+  async alarm() {
+    await this.ctx.storage.deleteAll();
+  }
+}
 
 const SYSTEM_PROMPT = `You are a travel-budget assistant for Indian travelers on BookBindass.com.
 Given a free-text trip request, reply with STRICT JSON only (no markdown, no prose) matching this shape:
@@ -56,12 +78,10 @@ export default {
       return jsonResponse({ error: "Method not allowed" }, 405, headers);
     }
 
-    if (env.RATE_LIMITER) {
-      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-      const { success } = await env.RATE_LIMITER.limit({ key: ip });
-      if (!success) {
-        return jsonResponse({ error: "Too many requests — please wait a minute and try again." }, 429, headers);
-      }
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const limiter = env.IP_RATE_LIMITER.get(env.IP_RATE_LIMITER.idFromName(ip));
+    if (!(await limiter.hit())) {
+      return jsonResponse({ error: "Too many requests — please wait a minute and try again." }, 429, headers);
     }
 
     if (!env.AI) {
