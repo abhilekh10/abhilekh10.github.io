@@ -56,6 +56,14 @@ export default {
       return jsonResponse({ error: "Method not allowed" }, 405, headers);
     }
 
+    if (env.RATE_LIMITER) {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const { success } = await env.RATE_LIMITER.limit({ key: ip });
+      if (!success) {
+        return jsonResponse({ error: "Too many requests — please wait a minute and try again." }, 429, headers);
+      }
+    }
+
     if (!env.AI) {
       return jsonResponse({ error: "Server is not configured (missing AI binding)." }, 500, headers);
     }

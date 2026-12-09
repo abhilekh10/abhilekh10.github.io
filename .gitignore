@@ -14,3 +14,6 @@
 cloudflare-worker/.wrangler/
 cloudflare-worker/.dev.vars
 .wrangler/
+
+# local Claude Code config
+.claude/
